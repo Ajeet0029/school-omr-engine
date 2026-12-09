@@ -1616,7 +1616,8 @@ def generate_answer_key_pdf(payload: dict) -> bytes:
         options = get_options(question)
 
         answer_value = (
-            question.get("correct_answer_text")
+            question.get("correct_opt")
+            or question.get("correct_answer_text")
             or question.get("correct_answer")
             or question.get("correct_option")
             or question.get("correct_option_label")
