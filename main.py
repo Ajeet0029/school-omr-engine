@@ -1798,69 +1798,22 @@ async def generate_omr_pdf(
 
         # ==================== MODE 1: पुरानी PDF जनरेशन (100% सुरक्षित) ====================
         if action == "generate_pdf":
-
-            # 1. Existing OMR Question Paper
             pdf_bytes = generate_hybrid_omr_pdf(payload)
 
             today_date = datetime.now().strftime("%d-%m-%Y")
             unique_token = str(uuid.uuid4())[:8]
+            file_name = f"OMR_Exam_{today_date}_{unique_token}.pdf"
 
-            file_name = (
-                f"OMR_Exam_{today_date}_{unique_token}.pdf"
-            )
+            download_url = upload_to_supabase(pdf_bytes, file_name)
 
-            download_url = upload_to_supabase(
-                pdf_bytes,
-                file_name
-            )
-
-            omr_storage_path = (
-                f"generated_omrs/{file_name}"
-            )
-
-            # 2. Answer Key PDF from the SAME question payload
-            assignment_id = str(
-                payload.get("assignment_id") or ""
-            ).strip()
-
-            if not assignment_id:
-                raise ValueError(
-                    "assignment_id (tests.id) is required."
-                )
-
-            answer_key_bytes = generate_answer_key_pdf(
-                payload
-            )
-
-            answer_key_file_name = (
-                f"Answer_Key_{assignment_id}.pdf"
-            )
-
-            answer_key_download_url = upload_to_supabase(
-                answer_key_bytes,
-                answer_key_file_name
-            )
-
-            answer_key_storage_path = (
-                f"generated_omrs/{answer_key_file_name}"
-            )
+            storage_path = f"generated_omrs/{file_name}"
 
             return {
-                "success": True,
-
-                "download_url": download_url,
-                "file_name": file_name,
-                "storage_path": omr_storage_path,
-
-                "answer_key_download_url":
-                    answer_key_download_url,
-
-                "answer_key_path":
-                    answer_key_storage_path,
-
-                "assignment_id": assignment_id
-            }
-
+            "success": True,
+            "download_url": download_url,
+            "file_name": file_name,
+            "storage_path": storage_path
+        }
 
         
         # ==================== MODE 2: OMR मूल्यांकन (1 से 100 पन्ने ऑटो रीड) ====================
