@@ -1797,7 +1797,7 @@ async def generate_omr_pdf(
         action = payload.get("action", "generate_pdf")
 
         # ==================== MODE 1: पुरानी PDF जनरेशन (100% सुरक्षित) ====================
-            if action == "generate_pdf":
+        if action == "generate_pdf":
 
             # 1. Existing OMR Question Paper
             pdf_bytes = generate_hybrid_omr_pdf(payload)
