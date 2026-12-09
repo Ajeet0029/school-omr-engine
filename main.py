@@ -1508,6 +1508,227 @@ def read_answers_from_sheet(sheet_img, total_q=20):
     return detected_answers
 
 
+# =====================================================================
+# 8. NEW ANSWER KEY PDF CODE HELPER
+# =====================================================================
+
+def generate_answer_key_pdf(payload: dict) -> bytes:
+    """Generate an answer-key PDF from the same questions used for OMR."""
+
+    questions = payload.get("questions", [])
+
+    if isinstance(questions, str):
+        questions = json.loads(questions)
+
+    if not isinstance(questions, list) or not questions:
+        raise ValueError("Answer Key के लिए questions उपलब्ध नहीं हैं।")
+
+    def get_options(q):
+        return [
+            str(q.get("opt_a") or q.get("option_a") or ""),
+            str(q.get("opt_b") or q.get("option_b") or ""),
+            str(q.get("opt_c") or q.get("option_c") or ""),
+            str(q.get("opt_d") or q.get("option_d") or ""),
+        ]
+
+    def normalize(value, options):
+        if isinstance(value, dict):
+            for key in (
+                "correct_answer",
+                "correct_option",
+                "correct_option_label",
+                "correct_answer_text",
+                "answer",
+                "label",
+                "option",
+                "value",
+                "text",
+            ):
+                if value.get(key) is not None:
+                    value = value[key]
+                    break
+
+        if value is None:
+            return None
+
+        answer = " ".join(str(value).strip().split())
+        if not answer:
+            return None
+
+        # Correct option text -> A/B/C/D
+        for letter, option_text in zip("ABCD", options):
+            if answer.casefold() == option_text.strip().casefold():
+                return letter
+
+        compact = (
+            answer.upper()
+            .replace(" ", "")
+            .replace("_", "")
+            .replace("-", "")
+            .replace(".", "")
+            .replace("(", "")
+            .replace(")", "")
+        )
+
+        aliases = {
+            "A": {"A", "OPTIONA", "OPTA", "1"},
+            "B": {"B", "OPTIONB", "OPTB", "2"},
+            "C": {"C", "OPTIONC", "OPTC", "3"},
+            "D": {"D", "OPTIOND", "OPTD", "4"},
+        }
+
+        for letter, accepted in aliases.items():
+            if compact in accepted:
+                return letter
+
+        return None
+
+    # Optional top-level answer key supplied by FlutterFlow
+    external_answers = (
+        payload.get("correct_answers")
+        or payload.get("answer_key")
+    )
+
+    def external_answer(index, question):
+        if isinstance(external_answers, list):
+            if index < len(external_answers):
+                return external_answers[index]
+
+        if isinstance(external_answers, dict):
+            qid = question.get("question_id", question.get("id"))
+
+            for key in (
+                str(qid) if qid is not None else "",
+                str(index + 1),
+                str(index),
+            ):
+                if key and key in external_answers:
+                    return external_answers[key]
+
+        return None
+
+    answer_rows = []
+
+    for index, question in enumerate(questions):
+        if not isinstance(question, dict):
+            question = {}
+
+        options = get_options(question)
+
+        answer_value = (
+            question.get("correct_answer_text")
+            or question.get("correct_answer")
+            or question.get("correct_option")
+            or question.get("correct_option_label")
+            or question.get("answer")
+            or external_answer(index, question)
+        )
+
+        answer_letter = normalize(answer_value, options)
+
+        if not answer_letter:
+            raise ValueError(
+                f"प्रश्न {index + 1} का सही उत्तर नहीं मिला। "
+                "Answer Key PDF नहीं बनाई गई।"
+            )
+
+        option_index = "ABCD".index(answer_letter)
+        answer_text = options[option_index]
+
+        answer_rows.append(
+            (
+                index + 1,
+                str(
+                    question.get("question_text")
+                    or question.get("question")
+                    or f"प्रश्न {index + 1}"
+                ),
+                answer_letter,
+                answer_text,
+            )
+        )
+
+    buffer = io.BytesIO()
+    c = canvas.Canvas(buffer, pagesize=A4)
+    page_width, page_height = A4
+
+    left = 42
+    right = page_width - 42
+    y = page_height - 45
+
+    title = str(
+        payload.get("test_title")
+        or payload.get("title")
+        or "ANSWER KEY"
+    )
+
+    draw_hindi_text(c, left, y, title, 15, bold=True)
+    y -= 25
+
+    details = " | ".join(
+        str(v)
+        for v in (
+            payload.get("class_name", ""),
+            payload.get("subject", ""),
+            payload.get("chapter", ""),
+        )
+        if str(v).strip()
+    )
+
+    if details:
+        draw_hindi_text(c, left, y, details, 9)
+        y -= 22
+
+    draw_hindi_text(
+        c, left, y,
+        f"कुल प्रश्न: {len(answer_rows)}",
+        10, bold=True
+    )
+    y -= 22
+
+    c.setLineWidth(0.6)
+    c.line(left, y, right, y)
+    y -= 18
+
+    for q_no, question_text, answer_letter, answer_text in answer_rows:
+
+        # Keep each question and its answer together.
+        if y < 75:
+            c.showPage()
+            y = page_height - 45
+
+            draw_hindi_text(
+                c, left, y,
+                f"{title} - जारी",
+                12, bold=True
+            )
+            y -= 30
+
+        draw_hindi_text(
+            c, left, y,
+            f"{q_no}. {question_text}",
+            9, bold=True
+        )
+        y -= 15
+
+        answer_line = (
+            f"सही उत्तर: ({answer_letter}) {answer_text}"
+        )
+
+        draw_hindi_text(
+            c, left + 14, y,
+            answer_line,
+            9, bold=False
+        )
+        y -= 20
+
+        c.setStrokeColor(colors.lightgrey)
+        c.line(left, y + 7, right, y + 7)
+        c.setStrokeColor(colors.black)
+
+    c.save()
+    buffer.seek(0)
+    return buffer.getvalue()
 
 
 
@@ -1576,23 +1797,70 @@ async def generate_omr_pdf(
         action = payload.get("action", "generate_pdf")
 
         # ==================== MODE 1: पुरानी PDF जनरेशन (100% सुरक्षित) ====================
-        if action == "generate_pdf":
+         if action == "generate_pdf":
+
+            # 1. Existing OMR Question Paper
             pdf_bytes = generate_hybrid_omr_pdf(payload)
 
             today_date = datetime.now().strftime("%d-%m-%Y")
             unique_token = str(uuid.uuid4())[:8]
-            file_name = f"OMR_Exam_{today_date}_{unique_token}.pdf"
 
-            download_url = upload_to_supabase(pdf_bytes, file_name)
+            file_name = (
+                f"OMR_Exam_{today_date}_{unique_token}.pdf"
+            )
 
-            storage_path = f"generated_omrs/{file_name}"
+            download_url = upload_to_supabase(
+                pdf_bytes,
+                file_name
+            )
+
+            omr_storage_path = (
+                f"generated_omrs/{file_name}"
+            )
+
+            # 2. Answer Key PDF from the SAME question payload
+            assignment_id = str(
+                payload.get("assignment_id") or ""
+            ).strip()
+
+            if not assignment_id:
+                raise ValueError(
+                    "assignment_id (tests.id) is required."
+                )
+
+            answer_key_bytes = generate_answer_key_pdf(
+                payload
+            )
+
+            answer_key_file_name = (
+                f"Answer_Key_{assignment_id}.pdf"
+            )
+
+            answer_key_download_url = upload_to_supabase(
+                answer_key_bytes,
+                answer_key_file_name
+            )
+
+            answer_key_storage_path = (
+                f"generated_omrs/{answer_key_file_name}"
+            )
 
             return {
-            "success": True,
-            "download_url": download_url,
-            "file_name": file_name,
-            "storage_path": storage_path
-        }
+                "success": True,
+
+                "download_url": download_url,
+                "file_name": file_name,
+                "storage_path": omr_storage_path,
+
+                "answer_key_download_url":
+                    answer_key_download_url,
+
+                "answer_key_path":
+                    answer_key_storage_path,
+
+                "assignment_id": assignment_id
+            }
+
 
         
         # ==================== MODE 2: OMR मूल्यांकन (1 से 100 पन्ने ऑटो रीड) ====================
