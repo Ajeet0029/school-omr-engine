@@ -1522,9 +1522,8 @@ def generate_answer_key_pdf(payload: dict) -> bytes:
 
     if not isinstance(questions, list) or not questions:
         raise ValueError("Answer Key के लिए questions उपलब्ध नहीं हैं।")
-
-first_question = questions[0] if isinstance(questions[0], dict) else {}
-
+        first_question = questions[0] if isinstance(questions[0], dict) else {}
+        
         print("ANSWER_KEY_DEBUG:", {
         "question_count": len(questions),
         "first_question_keys": list(first_question.keys()),
