@@ -1523,6 +1523,20 @@ def generate_answer_key_pdf(payload: dict) -> bytes:
     if not isinstance(questions, list) or not questions:
         raise ValueError("Answer Key के लिए questions उपलब्ध नहीं हैं।")
 
+first_question = questions[0] if isinstance(questions[0], dict) else {}
+
+    print("ANSWER_KEY_DEBUG:", {
+        "question_count": len(questions),
+        "first_question_keys": list(first_question.keys()),
+        "correct_opt": first_question.get("correct_opt"),
+        "correct_answer_text": first_question.get("correct_answer_text"),
+        "opt_a": first_question.get("opt_a"),
+        "opt_b": first_question.get("opt_b"),
+        "opt_c": first_question.get("opt_c"),
+        "opt_d": first_question.get("opt_d"),
+    })
+
+    
     def get_options(q):
         return [
             str(q.get("opt_a") or q.get("option_a") or ""),
