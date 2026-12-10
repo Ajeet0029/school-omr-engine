@@ -1525,7 +1525,7 @@ def generate_answer_key_pdf(payload: dict) -> bytes:
 
 first_question = questions[0] if isinstance(questions[0], dict) else {}
 
-    print("ANSWER_KEY_DEBUG:", {
+        print("ANSWER_KEY_DEBUG:", {
         "question_count": len(questions),
         "first_question_keys": list(first_question.keys()),
         "correct_opt": first_question.get("correct_opt"),
