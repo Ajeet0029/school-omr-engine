@@ -437,6 +437,24 @@ async def verify_api_key(
     return api_key
 
 
+
+# ------------------------------------------------------------
+# STEP 1: पेपर जनरेट करने से पहले कोटा चेक और कटौती
+# ------------------------------------------------------------
+user_id = str(payload.get("user_id") or "").strip()
+if not user_id:
+    raise HTTPException(status_code=400, detail="user_id आवश्यक है।")
+
+quota_res = supabase.rpc("consume_paper_quota", {"p_user_id": user_id}).execute().data
+if not quota_res or not quota_res.get("allowed"):
+    raise HTTPException(
+        status_code=402,
+        detail={
+            "code": "PAPER_LIMIT_REACHED",
+            "message": "आपकी 2 फ्री पेपर जनरेट करने की लिमिट पूरी हो गई है। जारी रखने के लिए प्लान अपग्रेड करें या दोस्तों को रेफर करें।"
+        }
+    )
+
 # =====================================================================
 # 6. HYBRID PDF GENERATOR
 # =====================================================================
@@ -1420,6 +1438,27 @@ def upload_to_supabase(
         f"{signed_url_path}"
     )
 
+
+
+
+
+
+# ------------------------------------------------------------
+# OpenCV से OMR स्कैन और test_evaluations में डेटा सेव करने से पहले:
+# ------------------------------------------------------------
+user_id = str(payload.get("user_id") or "").strip()  # यदि Form data है तो form से लें
+if not user_id:
+    raise HTTPException(status_code=400, detail="user_id आवश्यक है।")
+
+scan_quota = supabase.rpc("consume_scan_quota", {"p_user_id": user_id}).execute().data
+if not scan_quota or not scan_quota.get("allowed"):
+    raise HTTPException(
+        status_code=402,
+        detail={
+            "code": "SCAN_LIMIT_REACHED",
+            "message": "आपकी 2 फ्री रिज़ल्ट स्कैन लिमिट पूरी हो गई है। जारी रखने के लिए प्लान अपग्रेड करें।"
+        }
+    )
 # -----------------------------------------------------------
         # ALIGN OMR READ RESULT
         # -----------------------------------------------------------
