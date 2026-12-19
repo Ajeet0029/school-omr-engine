@@ -1873,8 +1873,8 @@ def generate_answer_key_pdf(payload: dict) -> bytes:
 async def generate_omr_pdf(
     request: Request
 ):
-user_id = None
-quota_consumed = False
+    user_id = None
+    quota_consumed = False
     try:
 
         data = await request.json()
