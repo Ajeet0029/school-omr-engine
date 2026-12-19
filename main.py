@@ -1513,237 +1513,194 @@ def read_answers_from_sheet(sheet_img, total_q=20):
 # =====================================================================
 
 def generate_answer_key_pdf(payload: dict) -> bytes:
-    """Generate an answer-key PDF from the same questions used for OMR."""
-
-    questions = payload.get("questions", [])
-
-    if isinstance(questions, str):
-        questions = json.loads(questions)
-
-    if not isinstance(questions, list) or not questions:
-        raise ValueError("Answer Key के लिए questions उपलब्ध नहीं हैं।")
-
-    first_question = questions[0] if isinstance(questions[0], dict) else {}
-
-    print("ANSWER_KEY_DEBUG:", {
-        "question_count": len(questions),
-        "first_question_keys": list(first_question.keys()),
-        "correct_opt": first_question.get("correct_opt"),
-        "correct_answer_text": first_question.get("correct_answer_text"),
-        "opt_a": first_question.get("opt_a"),
-        "opt_b": first_question.get("opt_b"),
-        "opt_c": first_question.get("opt_c"),
-        "opt_d": first_question.get("opt_d"),
-    })
-
-    
-    def get_options(q):
-        return [
-            str(q.get("opt_a") or q.get("option_a") or ""),
-            str(q.get("opt_b") or q.get("option_b") or ""),
-            str(q.get("opt_c") or q.get("option_c") or ""),
-            str(q.get("opt_d") or q.get("option_d") or ""),
-        ]
-
-    def normalize(value, options):
-        if isinstance(value, dict):
-            for key in (
-                "correct_answer",
-                "correct_option",
-                "correct_option_label",
-                "correct_answer_text",
-                "answer",
-                "label",
-                "option",
-                "value",
-                "text",
-            ):
-                if value.get(key) is not None:
-                    value = value[key]
-                    break
-
-        if value is None:
-            return None
-
-        answer = " ".join(str(value).strip().split())
-        if not answer:
-            return None
-
-        # Correct option text -> A/B/C/D
-        for letter, option_text in zip("ABCD", options):
-            if answer.casefold() == option_text.strip().casefold():
-                return letter
-
-        compact = (
-            answer.upper()
-            .replace(" ", "")
-            .replace("_", "")
-            .replace("-", "")
-            .replace(".", "")
-            .replace("(", "")
-            .replace(")", "")
-        )
-
-        aliases = {
-            "A": {"A", "OPTIONA", "OPTA", "1"},
-            "B": {"B", "OPTIONB", "OPTB", "2"},
-            "C": {"C", "OPTIONC", "OPTC", "3"},
-            "D": {"D", "OPTIOND", "OPTD", "4"},
-        }
-
-        for letter, accepted in aliases.items():
-            if compact in accepted:
-                return letter
-
-        return None
-
-    # Optional top-level answer key supplied by FlutterFlow
-    external_answers = (
-        payload.get("correct_answers")
-        or payload.get("answer_key")
-    )
-
-    def external_answer(index, question):
-        if isinstance(external_answers, list):
-            if index < len(external_answers):
-                return external_answers[index]
-
-        if isinstance(external_answers, dict):
-            qid = question.get("question_id", question.get("id"))
-
-            for key in (
-                str(qid) if qid is not None else "",
-                str(index + 1),
-                str(index),
-            ):
-                if key and key in external_answers:
-                    return external_answers[key]
-
-        return None
-
-    answer_rows = []
-
-    for index, question in enumerate(questions):
-        if not isinstance(question, dict):
-            question = {}
-
-        options = get_options(question)
-
-        answer_value = (
-            question.get("correct_opt")
-            or question.get("correct_answer_text")
-            or question.get("correct_answer")
-            or question.get("correct_option")
-            or question.get("correct_option_label")
-            or question.get("answer")
-            or external_answer(index, question)
-        )
-
-        answer_letter = normalize(answer_value, options)
-
-        if not answer_letter:
-            raise ValueError(
-                f"प्रश्न {index + 1} का सही उत्तर नहीं मिला। "
-                "Answer Key PDF नहीं बनाई गई।"
-            )
-
-        option_index = "ABCD".index(answer_letter)
-        answer_text = options[option_index]
-
-        answer_rows.append(
-            (
-                index + 1,
-                str(
-                    question.get("question_text")
-                    or question.get("question")
-                    or f"प्रश्न {index + 1}"
-                ),
-                answer_letter,
-                answer_text,
-            )
-        )
-
     buffer = io.BytesIO()
     c = canvas.Canvas(buffer, pagesize=A4)
-    page_width, page_height = A4
+    width, height = A4
 
-    left = 42
-    right = page_width - 42
-    y = page_height - 45
+    # ------------------------------------------------------------
+    # Local Text Wrap Helpers (uses your existing Hindi font setup)
+    # ------------------------------------------------------------
+    def measure_text(text, font_size, bold=False):
+        text = str(text or "")
+        font_path = FONT_BOLD_PATH if bold else FONT_REG_PATH
+        font_px = max(1, int(round(font_size * FONT_RENDER_SCALE)))
+        font = ImageFont.truetype(font_path, font_px)
+        dummy = Image.new("RGBA", (10, 10), (255, 255, 255, 0))
+        d = ImageDraw.Draw(dummy)
+        bbox = d.textbbox((0, 0), text, font=font, anchor="ls", direction="ltr", language="hi")
+        return (bbox[2] - bbox[0]) / FONT_RENDER_SCALE
 
-    title = str(
+    def wrap_text(text, max_width, font_size, bold=False):
+        text = str(text or "").strip()
+        if not text:
+            return [""]
+        words = text.split()
+        lines, current = [], ""
+        for word in words:
+            candidate = word if not current else f"{current} {word}"
+            if measure_text(candidate, font_size, bold) <= max_width:
+                current = candidate
+            else:
+                if current:
+                    lines.append(current)
+                current = word
+        if current:
+            lines.append(current)
+        return lines or [""]
+
+    # ------------------------------------------------------------
+    # Dynamic Test Metadata (Same Test Name & Date)
+    # ------------------------------------------------------------
+    school_name = str(payload.get("school_name") or "").strip()
+    test_title = str(
         payload.get("test_title")
+        or payload.get("test_name")
         or payload.get("title")
-        or "ANSWER KEY"
-    )
+        or "उत्तर कुंजी (ANSWER KEY)"
+    ).strip()
 
-    draw_hindi_text(c, left, y, title, 15, bold=True)
-    y -= 25
+    raw_date = str(
+        payload.get("test_date")
+        or payload.get("date")
+        or payload.get("created_at")
+        or datetime.now().strftime("%d-%m-%Y")
+    ).strip()
+    # अगर ISO डेट (2026-12-20T...) आए तो सिर्फ़ YYYY-MM-DD लें
+    test_date = raw_date.split("T")[0]
 
-    details = " | ".join(
-        str(v)
-        for v in (
-            payload.get("class_name", ""),
-            payload.get("subject", ""),
-            payload.get("chapter", ""),
-        )
-        if str(v).strip()
-    )
+    class_name = str(payload.get("class_name") or "").strip()
+    section = str(payload.get("section") or "").strip()
+    subject = str(payload.get("subject") or "").strip()
 
-    if details:
-        draw_hindi_text(c, left, y, details, 9)
-        y -= 22
+    raw_questions = payload.get("questions", [])
+    if isinstance(raw_questions, str):
+        try:
+            raw_questions = json.loads(raw_questions)
+        except Exception:
+            raw_questions = []
+    if not isinstance(raw_questions, list):
+        raw_questions = []
 
-    draw_hindi_text(
-        c, left, y,
-        f"कुल प्रश्न: {len(answer_rows)}",
-        10, bold=True
-    )
-    y -= 22
+    total_q = len(raw_questions)
 
-    c.setLineWidth(0.6)
-    c.line(left, y, right, y)
-    y -= 18
+    # ------------------------------------------------------------
+    # Header Drawer (हर नए पेज पर भी यही हेडर दिखेगा)
+    # ------------------------------------------------------------
+    def draw_header(page_num: int):
+        top_y = height - 38
 
-    for q_no, question_text, answer_letter, answer_text in answer_rows:
+        # School Name (यदि उपलब्ध हो)
+        if school_name:
+            draw_hindi_text(c, 40, top_y, school_name, 10.5, bold=False)
+            top_y -= 18
 
-        # Keep each question and its answer together.
-        if y < 75:
+        # Main Test Title (Exact Test Name)
+        draw_hindi_text(c, 40, top_y, f"{test_title} — उत्तर कुंजी (Answer Key)", 13.0, bold=True)
+        top_y -= 16
+
+        # Date + Class + Subject + Total Questions
+        meta_parts = [f"दिनांक: {test_date}"]
+        if class_name:
+            cls_txt = f"कक्षा: {class_name}" + (f" ({section})" if section else "")
+            meta_parts.append(cls_txt)
+        if subject:
+            meta_parts.append(f"विषय: {subject}")
+        meta_parts.append(f"कुल प्रश्न: {total_q}")
+
+        draw_hindi_text(c, 40, top_y, "   |   ".join(meta_parts), 8.5, bold=False)
+        top_y -= 10
+
+        # Divider Line
+        c.setStrokeColor(colors.HexColor("#1E293B"))
+        c.setLineWidth(1.0)
+        c.line(40, top_y, width - 40, top_y)
+
+        # Bottom Footer
+        c.setStrokeColor(colors.HexColor("#CBD5E1"))
+        c.setLineWidth(0.5)
+        c.line(40, 28, width - 40, 28)
+        draw_hindi_text(c, 40, 14, f"{test_title} | दिनांक: {test_date}", 7.0, bold=False)
+        draw_hindi_text(c, width - 85, 14, f"पृष्ठ {page_num}", 7.0, bold=False)
+
+        return top_y - 20
+
+    # ------------------------------------------------------------
+    # Questions & Correct Answers List
+    # ------------------------------------------------------------
+    page_num = 1
+    y = draw_header(page_num)
+    max_content_width = width - 100
+
+    for idx, q_data in enumerate(raw_questions):
+        if not isinstance(q_data, dict):
+            continue
+
+        q_text = str(q_data.get("question_text") or q_data.get("question") or "").strip()
+
+        # Correct option letter (A/B/C/D)
+        ans_key = str(
+            q_data.get("correct_option")
+            or q_data.get("correct_answer")
+            or q_data.get("answer")
+            or ""
+        ).strip().upper()
+
+        # Option text निकालें (ताकि '(B) सही विकल्प टेक्स्ट' दोनों दिखे)
+        opt_map = {
+            "A": q_data.get("opt_a") or q_data.get("option_a") or "",
+            "B": q_data.get("opt_b") or q_data.get("option_b") or "",
+            "C": q_data.get("opt_c") or q_data.get("option_c") or "",
+            "D": q_data.get("opt_d") or q_data.get("option_d") or "",
+        }
+        ans_text = str(opt_map.get(ans_key, "")).strip()
+
+        if ans_key in opt_map and ans_text:
+            correct_line = f"सही उत्तर: ({ans_key}) {ans_text}"
+        elif ans_key:
+            correct_line = f"सही उत्तर: {ans_key}"
+        else:
+            correct_line = "सही उत्तर: -"
+
+        q_lines = wrap_text(q_text, max_content_width, 9.2, bold=True)
+        a_lines = wrap_text(correct_line, max_content_width, 8.8, bold=False)
+
+        block_height = (len(q_lines) * 13.5) + (len(a_lines) * 12.5) + 14
+
+        # अगर पेज भर गया हो तो नया पेज शुरू करें
+        if y - block_height < 42:
             c.showPage()
-            y = page_height - 45
+            page_num += 1
+            y = draw_header(page_num)
 
-            draw_hindi_text(
-                c, left, y,
-                f"{title} - जारी",
-                12, bold=True
-            )
-            y -= 30
+        # Question Number + Wrapped Text
+        draw_hindi_text(c, 40, y, f"{idx + 1}.", 9.2, bold=True)
+        for li, line in enumerate(q_lines):
+            draw_hindi_text(c, 58, y - (li * 13.5), line, 9.2, bold=True)
 
-        draw_hindi_text(
-            c, left, y,
-            f"{q_no}. {question_text}",
-            9, bold=True
-        )
-        y -= 15
+        y -= (len(q_lines) * 13.5) + 3
 
-        answer_line = (
-            f"सही उत्तर: ({answer_letter}) {answer_text}"
-        )
+        # Correct Answer (हल्के हरे बैकग्राउंड बार के साथ साफ़ हाईलाइट)
+        ans_box_h = len(a_lines) * 12.5 + 4
+        c.setFillColor(colors.HexColor("#F0FDF4"))
+        c.rect(56, y - ans_box_h + 9, width - 96, ans_box_h, fill=1, stroke=0)
+        c.setFillColor(colors.black)
 
-        draw_hindi_text(
-            c, left + 14, y,
-            answer_line,
-            9, bold=False
-        )
-        y -= 20
+        for li, line in enumerate(a_lines):
+            draw_hindi_text(c, 62, y - (li * 12.5), line, 8.8, bold=False)
 
-        c.setStrokeColor(colors.lightgrey)
-        c.line(left, y + 7, right, y + 7)
-        c.setStrokeColor(colors.black)
+        y -= ans_box_h + 4
 
+        # हल्की विभाजक रेखा
+        c.setStrokeColor(colors.HexColor("#E2E8F0"))
+        c.setLineWidth(0.5)
+        c.line(40, y + 2, width - 40, y + 2)
+        y -= 10
+
+    c.showPage()
     c.save()
     buffer.seek(0)
     return buffer.getvalue()
+
 
 
 
