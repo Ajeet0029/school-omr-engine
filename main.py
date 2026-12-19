@@ -1512,23 +1512,66 @@ def read_answers_from_sheet(sheet_img, total_q=20):
 # 8. NEW ANSWER KEY PDF CODE HELPER
 # =====================================================================
 
+import re
+
 def generate_answer_key_pdf(payload: dict) -> bytes:
     buffer = io.BytesIO()
     c = canvas.Canvas(buffer, pagesize=A4)
     width, height = A4
 
     # ------------------------------------------------------------
-    # Local Text Wrap Helpers (uses your existing Hindi font setup)
+    # Local Text Helpers (Devanagari = draw_hindi_text, English = Helvetica)
     # ------------------------------------------------------------
+    _DEV_RE = re.compile(r'([\u0900-\u097F]+(?:\s+[\u0900-\u097F]+)*)')
+
     def measure_text(text, font_size, bold=False):
         text = str(text or "")
+        if not text:
+            return 0.0
+        parts = _DEV_RE.split(text)
+        total_w = 0.0
+        latin_font = "Helvetica-Bold" if bold else "Helvetica"
         font_path = FONT_BOLD_PATH if bold else FONT_REG_PATH
         font_px = max(1, int(round(font_size * FONT_RENDER_SCALE)))
-        font = ImageFont.truetype(font_path, font_px)
+        hi_font = ImageFont.truetype(font_path, font_px)
         dummy = Image.new("RGBA", (10, 10), (255, 255, 255, 0))
         d = ImageDraw.Draw(dummy)
-        bbox = d.textbbox((0, 0), text, font=font, anchor="ls", direction="ltr", language="hi")
-        return (bbox[2] - bbox[0]) / FONT_RENDER_SCALE
+
+        for part in parts:
+            if not part:
+                continue
+            if _DEV_RE.fullmatch(part):
+                bbox = d.textbbox((0, 0), part, font=hi_font, anchor="ls", direction="ltr", language="hi")
+                total_w += (bbox[2] - bbox[0]) / FONT_RENDER_SCALE
+            else:
+                total_w += c.stringWidth(part, latin_font, font_size)
+        return total_w
+
+    def draw_mixed_text(x, y, text, font_size, bold=False):
+        text = str(text or "")
+        if not text:
+            return
+        parts = _DEV_RE.split(text)
+        curr_x = x
+        latin_font = "Helvetica-Bold" if bold else "Helvetica"
+        font_path = FONT_BOLD_PATH if bold else FONT_REG_PATH
+        font_px = max(1, int(round(font_size * FONT_RENDER_SCALE)))
+        hi_font = ImageFont.truetype(font_path, font_px)
+        dummy = Image.new("RGBA", (10, 10), (255, 255, 255, 0))
+        d = ImageDraw.Draw(dummy)
+
+        for part in parts:
+            if not part:
+                continue
+            if _DEV_RE.fullmatch(part):
+                draw_hindi_text(c, curr_x, y, part, font_size, bold=bold)
+                bbox = d.textbbox((0, 0), part, font=hi_font, anchor="ls", direction="ltr", language="hi")
+                curr_x += (bbox[2] - bbox[0]) / FONT_RENDER_SCALE
+            else:
+                c.setFont(latin_font, font_size)
+                c.setFillColor(colors.black)
+                c.drawString(curr_x, y, part)
+                curr_x += c.stringWidth(part, latin_font, font_size)
 
     def wrap_text(text, max_width, font_size, bold=False):
         text = str(text or "").strip()
@@ -1549,14 +1592,14 @@ def generate_answer_key_pdf(payload: dict) -> bytes:
         return lines or [""]
 
     # ------------------------------------------------------------
-    # Dynamic Test Metadata (Same Test Name & Date)
+    # Dynamic Test Metadata (No duplicate "उत्तर कुंजी")
     # ------------------------------------------------------------
     school_name = str(payload.get("school_name") or "").strip()
     test_title = str(
         payload.get("test_title")
         or payload.get("test_name")
         or payload.get("title")
-        or "उत्तर कुंजी (ANSWER KEY)"
+        or ""
     ).strip()
 
     raw_date = str(
@@ -1565,7 +1608,6 @@ def generate_answer_key_pdf(payload: dict) -> bytes:
         or payload.get("created_at")
         or datetime.now().strftime("%d-%m-%Y")
     ).strip()
-    # अगर ISO डेट (2026-12-20T...) आए तो सिर्फ़ YYYY-MM-DD लें
     test_date = raw_date.split("T")[0]
 
     class_name = str(payload.get("class_name") or "").strip()
@@ -1583,22 +1625,22 @@ def generate_answer_key_pdf(payload: dict) -> bytes:
 
     total_q = len(raw_questions)
 
+    # मुख्य हेडर टाइटल
+    heading_text = f"{test_title} — उत्तर कुंजी (Answer Key)" if test_title else "उत्तर कुंजी (Answer Key)"
+
     # ------------------------------------------------------------
-    # Header Drawer (हर नए पेज पर भी यही हेडर दिखेगा)
+    # Header Drawer
     # ------------------------------------------------------------
     def draw_header(page_num: int):
         top_y = height - 38
 
-        # School Name (यदि उपलब्ध हो)
         if school_name:
-            draw_hindi_text(c, 40, top_y, school_name, 10.5, bold=False)
+            draw_mixed_text(40, top_y, school_name, 10.5, bold=False)
             top_y -= 18
 
-        # Main Test Title (Exact Test Name)
-        draw_hindi_text(c, 40, top_y, f"{test_title} — उत्तर कुंजी (Answer Key)", 13.0, bold=True)
+        draw_mixed_text(40, top_y, heading_text, 13.0, bold=True)
         top_y -= 16
 
-        # Date + Class + Subject + Total Questions
         meta_parts = [f"दिनांक: {test_date}"]
         if class_name:
             cls_txt = f"कक्षा: {class_name}" + (f" ({section})" if section else "")
@@ -1607,20 +1649,20 @@ def generate_answer_key_pdf(payload: dict) -> bytes:
             meta_parts.append(f"विषय: {subject}")
         meta_parts.append(f"कुल प्रश्न: {total_q}")
 
-        draw_hindi_text(c, 40, top_y, "   |   ".join(meta_parts), 8.5, bold=False)
+        draw_mixed_text(40, top_y, "   |   ".join(meta_parts), 8.5, bold=False)
         top_y -= 10
 
-        # Divider Line
         c.setStrokeColor(colors.HexColor("#1E293B"))
         c.setLineWidth(1.0)
         c.line(40, top_y, width - 40, top_y)
 
-        # Bottom Footer
+        # Footer
         c.setStrokeColor(colors.HexColor("#CBD5E1"))
         c.setLineWidth(0.5)
         c.line(40, 28, width - 40, 28)
-        draw_hindi_text(c, 40, 14, f"{test_title} | दिनांक: {test_date}", 7.0, bold=False)
-        draw_hindi_text(c, width - 85, 14, f"पृष्ठ {page_num}", 7.0, bold=False)
+        footer_left = f"{test_title} | दिनांक: {test_date}" if test_title else f"उत्तर कुंजी | दिनांक: {test_date}"
+        draw_mixed_text(40, 14, footer_left, 7.0, bold=False)
+        draw_mixed_text(width - 85, 14, f"पृष्ठ {page_num}", 7.0, bold=False)
 
         return top_y - 20
 
@@ -1637,7 +1679,6 @@ def generate_answer_key_pdf(payload: dict) -> bytes:
 
         q_text = str(q_data.get("question_text") or q_data.get("question") or "").strip()
 
-        # Correct option letter (A/B/C/D)
         ans_key = str(
             q_data.get("correct_option")
             or q_data.get("correct_answer")
@@ -1645,7 +1686,6 @@ def generate_answer_key_pdf(payload: dict) -> bytes:
             or ""
         ).strip().upper()
 
-        # Option text निकालें (ताकि '(B) सही विकल्प टेक्स्ट' दोनों दिखे)
         opt_map = {
             "A": q_data.get("opt_a") or q_data.get("option_a") or "",
             "B": q_data.get("opt_b") or q_data.get("option_b") or "",
@@ -1666,31 +1706,27 @@ def generate_answer_key_pdf(payload: dict) -> bytes:
 
         block_height = (len(q_lines) * 13.5) + (len(a_lines) * 12.5) + 14
 
-        # अगर पेज भर गया हो तो नया पेज शुरू करें
         if y - block_height < 42:
             c.showPage()
             page_num += 1
             y = draw_header(page_num)
 
-        # Question Number + Wrapped Text
-        draw_hindi_text(c, 40, y, f"{idx + 1}.", 9.2, bold=True)
+        draw_mixed_text(40, y, f"{idx + 1}.", 9.2, bold=True)
         for li, line in enumerate(q_lines):
-            draw_hindi_text(c, 58, y - (li * 13.5), line, 9.2, bold=True)
+            draw_mixed_text(58, y - (li * 13.5), line, 9.2, bold=True)
 
         y -= (len(q_lines) * 13.5) + 3
 
-        # Correct Answer (हल्के हरे बैकग्राउंड बार के साथ साफ़ हाईलाइट)
         ans_box_h = len(a_lines) * 12.5 + 4
         c.setFillColor(colors.HexColor("#F0FDF4"))
         c.rect(56, y - ans_box_h + 9, width - 96, ans_box_h, fill=1, stroke=0)
         c.setFillColor(colors.black)
 
         for li, line in enumerate(a_lines):
-            draw_hindi_text(c, 62, y - (li * 12.5), line, 8.8, bold=False)
+            draw_mixed_text(62, y - (li * 12.5), line, 8.8, bold=False)
 
         y -= ans_box_h + 4
 
-        # हल्की विभाजक रेखा
         c.setStrokeColor(colors.HexColor("#E2E8F0"))
         c.setLineWidth(0.5)
         c.line(40, y + 2, width - 40, y + 2)
@@ -1700,6 +1736,7 @@ def generate_answer_key_pdf(payload: dict) -> bytes:
     c.save()
     buffer.seek(0)
     return buffer.getvalue()
+
 
 
 
