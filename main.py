@@ -1881,12 +1881,11 @@ async def generate_omr_pdf(
  # ------------------------------------------------------------
      # STEP 1: पेपर जनरेट करने से पहले कोटा चेक और कटौती
      # ------------------------------------------------------------
-     user_id = str(data.get("user_id") or "").strip()
-     if not user_id:
+        user_id = str(data.get("user_id") or "").strip()
+        if not user_id:
          raise HTTPException(status_code=400, detail="user_id आवश्यक है।")
-
-     quota_res = supabase.rpc("consume_paper_quota", {"p_user_id": user_id}).execute().data
-     if not quota_res or not quota_res.get("allowed"):
+        quota_res = supabase.rpc("consume_paper_quota", {"p_user_id": user_id}).execute().data
+        if not quota_res or not quota_res.get("allowed"):
          raise HTTPException(
              status_code=402,
              detail={
@@ -1894,7 +1893,7 @@ async def generate_omr_pdf(
                  "message": "आपकी 2 फ्री पेपर जनरेट करने की लिमिट पूरी हो गई है। जारी रखने के लिए प्लान अपग्रेड करें या दोस्तों को रेफर करें।"
              }
          )
-     quota_consumed = True
+       quota_consumed = True
 
 
         # -----------------------------------------------------------
