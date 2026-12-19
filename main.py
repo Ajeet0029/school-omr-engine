@@ -1603,6 +1603,17 @@ def generate_answer_key_pdf(payload: dict) -> bytes:
         or payload.get("assignment_name")
         or ""
     ).strip()
+    # यदि payload में test_title न आए, लेकिन test_id / assignment_id से tests टेबल में सेव हो:
+    if not test_title:
+        tid = payload.get("test_id") or payload.get("assignment_id")
+        if tid:
+            try:
+                t_res = supabase.table("tests").select("test_title").eq("id", tid).limit(1).execute()
+                if t_res.data and t_res.data[0].get("test_title"):
+                    test_title = str(t_res.data[0]["test_title"]).strip()
+            except Exception:
+                pass
+
 
     raw_date = str(
         payload.get("test_date")
@@ -1739,7 +1750,8 @@ def generate_answer_key_pdf(payload: dict) -> bytes:
         base_a_font = 8.5
         num_offset = 18
 
-    row_h = avail_h / max(1, rows)
+    max_row_h = 56 if not is_two_col else 42
+    row_h = min(avail_h / max(1, rows), max_row_h)
 
     for idx, q_data in enumerate(raw_questions):
         if not isinstance(q_data, dict):
