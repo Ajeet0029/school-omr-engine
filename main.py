@@ -1547,7 +1547,7 @@ def generate_answer_key_pdf(payload: dict) -> bytes:
                 total_w += c.stringWidth(part, latin_font, font_size)
         return total_w
 
-    def draw_mixed_text(x, y, text, font_size, bold=False):
+    def draw_mixed_text(x, y, text, font_size, bold=False, color=colors.black):
         text = str(text or "")
         if not text:
             return
@@ -1569,9 +1569,10 @@ def generate_answer_key_pdf(payload: dict) -> bytes:
                 curr_x += (bbox[2] - bbox[0]) / FONT_RENDER_SCALE
             else:
                 c.setFont(latin_font, font_size)
-                c.setFillColor(colors.black)
+                c.setFillColor(color)
                 c.drawString(curr_x, y, part)
                 curr_x += c.stringWidth(part, latin_font, font_size)
+        c.setFillColor(colors.black)
 
     def wrap_text(text, max_width, font_size, bold=False):
         text = str(text or "").strip()
@@ -1592,13 +1593,14 @@ def generate_answer_key_pdf(payload: dict) -> bytes:
         return lines or [""]
 
     # ------------------------------------------------------------
-    # Dynamic Test Metadata (No duplicate "उत्तर कुंजी")
+    # Dynamic Test Metadata
     # ------------------------------------------------------------
     school_name = str(payload.get("school_name") or "").strip()
     test_title = str(
         payload.get("test_title")
         or payload.get("test_name")
         or payload.get("title")
+        or payload.get("assignment_name")
         or ""
     ).strip()
 
@@ -1623,68 +1625,138 @@ def generate_answer_key_pdf(payload: dict) -> bytes:
     if not isinstance(raw_questions, list):
         raw_questions = []
 
+    # Top-level answer_key fallback (dict or list)
+    top_ans_key = payload.get("answer_key") or payload.get("answers") or {}
+    if isinstance(top_ans_key, str):
+        try:
+            top_ans_key = json.loads(top_ans_key)
+        except Exception:
+            top_ans_key = {}
+
     total_q = len(raw_questions)
 
-    # मुख्य हेडर टाइटल
-    heading_text = f"{test_title} — उत्तर कुंजी (Answer Key)" if test_title else "उत्तर कुंजी (Answer Key)"
+    def extract_correct_key(q_data: dict, idx: int) -> str:
+        # 1. Check all common keys inside question dict
+        for k in (
+            "correct_option", "correct_answer", "correct_opt", "correct_ans",
+            "correctOption", "correctAnswer", "answer", "ans", "correct",
+            "right_answer", "right_option", "solution_option"
+        ):
+            val = q_data.get(k)
+            if val is not None and str(val).strip() != "":
+                return str(val).strip().upper()
+
+        # 2. Check numeric index (0->A, 1->B, 2->C, 3->D)
+        for k in ("correct_index", "answer_index", "correct_idx"):
+            val = q_data.get(k)
+            if val is not None and str(val).strip().isdigit():
+                i_val = int(str(val).strip())
+                if 0 <= i_val <= 3:
+                    return ["A", "B", "C", "D"][i_val]
+
+        # 3. Check top-level answer_key (dict like {"1": "A"} / {"Q1": "B"} or list ["A", "B"])
+        if isinstance(top_ans_key, dict):
+            for lookup in (str(idx + 1), f"Q{idx + 1}", f"q{idx + 1}", str(q_data.get("id", ""))):
+                if lookup and lookup in top_ans_key and str(top_ans_key[lookup]).strip():
+                    return str(top_ans_key[lookup]).strip().upper()
+        elif isinstance(top_ans_key, list) and idx < len(top_ans_key):
+            val = top_ans_key[idx]
+            if val is not None and str(val).strip():
+                return str(val).strip().upper()
+
+        return ""
+
+    # Header Title (केवल "Answer Key - {test_title}")
+    heading_text = f"Answer Key - {test_title}" if test_title else "Answer Key"
+    footer_left = f"Answer Key - {test_title} | दिनांक: {test_date}" if test_title else f"Answer Key | दिनांक: {test_date}"
 
     # ------------------------------------------------------------
-    # Header Drawer
+    # Header & Footer Drawer
     # ------------------------------------------------------------
-    def draw_header(page_num: int):
-        top_y = height - 38
+    margin_x = 34
+    top_y = height - 30
 
-        if school_name:
-            draw_mixed_text(40, top_y, school_name, 10.5, bold=False)
-            top_y -= 18
+    if school_name:
+        draw_mixed_text(margin_x, top_y, school_name, 10.0, bold=False)
+        top_y -= 15
 
-        draw_mixed_text(40, top_y, heading_text, 13.0, bold=True)
-        top_y -= 16
+    draw_mixed_text(margin_x, top_y, heading_text, 12.5, bold=True)
+    top_y -= 14
 
-        meta_parts = [f"दिनांक: {test_date}"]
-        if class_name:
-            cls_txt = f"कक्षा: {class_name}" + (f" ({section})" if section else "")
-            meta_parts.append(cls_txt)
-        if subject:
-            meta_parts.append(f"विषय: {subject}")
-        meta_parts.append(f"कुल प्रश्न: {total_q}")
+    meta_parts = [f"दिनांक: {test_date}"]
+    if class_name:
+        cls_txt = f"कक्षा: {class_name}" + (f" ({section})" if section else "")
+        meta_parts.append(cls_txt)
+    if subject:
+        meta_parts.append(f"विषय: {subject}")
+    meta_parts.append(f"कुल प्रश्न: {total_q}")
 
-        draw_mixed_text(40, top_y, "   |   ".join(meta_parts), 8.5, bold=False)
-        top_y -= 10
+    draw_mixed_text(margin_x, top_y, "   |   ".join(meta_parts), 8.0, bold=False)
+    top_y -= 8
 
-        c.setStrokeColor(colors.HexColor("#1E293B"))
-        c.setLineWidth(1.0)
-        c.line(40, top_y, width - 40, top_y)
+    c.setStrokeColor(colors.HexColor("#1E293B"))
+    c.setLineWidth(1.0)
+    c.line(margin_x, top_y, width - margin_x, top_y)
 
-        # Footer
-        c.setStrokeColor(colors.HexColor("#CBD5E1"))
-        c.setLineWidth(0.5)
-        c.line(40, 28, width - 40, 28)
-        footer_left = f"{test_title} | दिनांक: {test_date}" if test_title else f"उत्तर कुंजी | दिनांक: {test_date}"
-        draw_mixed_text(40, 14, footer_left, 7.0, bold=False)
-        draw_mixed_text(width - 85, 14, f"पृष्ठ {page_num}", 7.0, bold=False)
-
-        return top_y - 20
+    # Bottom Footer
+    footer_line_y = 26
+    c.setStrokeColor(colors.HexColor("#CBD5E1"))
+    c.setLineWidth(0.5)
+    c.line(margin_x, footer_line_y, width - margin_x, footer_line_y)
+    draw_mixed_text(margin_x, 14, footer_left, 6.8, bold=False)
+    draw_mixed_text(width - 75, 14, "Page 1 of 1", 6.8, bold=False)
 
     # ------------------------------------------------------------
-    # Questions & Correct Answers List
+    # Content Area: Single-Page Dynamic Layout (Up to 40 Questions)
     # ------------------------------------------------------------
-    page_num = 1
-    y = draw_header(page_num)
-    max_content_width = width - 100
+    content_top = top_y - 12
+    content_bottom = footer_line_y + 8
+    avail_h = content_top - content_bottom
+
+    is_two_col = total_q > 15
+
+    if is_two_col:
+        # 2 columns (max 20 rows per column = 40 questions on 1 page)
+        rows = (total_q + 1) // 2
+        col_gap = 18
+        col_w = (width - (2 * margin_x) - col_gap) / 2.0
+        col_xs = [margin_x, margin_x + col_w + col_gap]
+
+        # Vertical center divider between columns
+        div_x = margin_x + col_w + (col_gap / 2.0)
+        c.setStrokeColor(colors.HexColor("#E2E8F0"))
+        c.setLineWidth(0.6)
+        c.line(div_x, content_top + 4, div_x, content_bottom)
+
+        base_q_font = 6.6 if total_q <= 30 else 6.0
+        base_a_font = 6.2 if total_q <= 30 else 5.7
+        num_offset = 14
+    else:
+        rows = max(1, total_q)
+        col_w = width - (2 * margin_x)
+        col_xs = [margin_x]
+        base_q_font = 9.0
+        base_a_font = 8.5
+        num_offset = 18
+
+    row_h = avail_h / max(1, rows)
 
     for idx, q_data in enumerate(raw_questions):
         if not isinstance(q_data, dict):
             continue
 
-        q_text = str(q_data.get("question_text") or q_data.get("question") or "").strip()
+        if is_two_col:
+            col_i = 0 if idx < rows else 1
+            row_i = idx if idx < rows else (idx - rows)
+        else:
+            col_i = 0
+            row_i = idx
 
-        ans_key = str(
-            q_data.get("correct_option")
-            or q_data.get("correct_answer")
-            or q_data.get("answer")
-            or ""
-        ).strip().upper()
+        x = col_xs[col_i]
+        row_top = content_top - (row_i * row_h)
+
+        q_text = str(q_data.get("question_text") or q_data.get("question") or "").strip()
+        ans_key = extract_correct_key(q_data, idx)
 
         opt_map = {
             "A": q_data.get("opt_a") or q_data.get("option_a") or "",
@@ -1695,47 +1767,57 @@ def generate_answer_key_pdf(payload: dict) -> bytes:
         ans_text = str(opt_map.get(ans_key, "")).strip()
 
         if ans_key in opt_map and ans_text:
-            correct_line = f"सही उत्तर: ({ans_key}) {ans_text}"
+            correct_line = f"Ans: ({ans_key}) {ans_text}"
         elif ans_key:
-            correct_line = f"सही उत्तर: {ans_key}"
+            correct_line = f"Ans: {ans_key}"
         else:
-            correct_line = "सही उत्तर: -"
+            correct_line = "Ans: -"
 
-        q_lines = wrap_text(q_text, max_content_width, 9.2, bold=True)
-        a_lines = wrap_text(correct_line, max_content_width, 8.8, bold=False)
+        # Auto-fit inside row height
+        q_font = base_q_font
+        a_font = base_a_font
+        text_w = col_w - num_offset - 4
 
-        block_height = (len(q_lines) * 13.5) + (len(a_lines) * 12.5) + 14
+        for _ in range(18):
+            q_lines = wrap_text(q_text, text_w, q_font, bold=True)
+            a_lines = wrap_text(correct_line, text_w - 4, a_font, bold=False)
+            q_lh = q_font * 1.22
+            a_lh = a_font * 1.20
+            needed = (len(q_lines) * q_lh) + (len(a_lines) * a_lh) + 5
+            if needed <= row_h - 3 or not is_two_col:
+                break
+            q_font = max(4.3, q_font - 0.2)
+            a_font = max(4.1, a_font - 0.2)
 
-        if y - block_height < 42:
-            c.showPage()
-            page_num += 1
-            y = draw_header(page_num)
-
-        draw_mixed_text(40, y, f"{idx + 1}.", 9.2, bold=True)
+        # Draw Question Number & Text
+        y = row_top - q_font
+        draw_mixed_text(x, y, f"{idx + 1}.", q_font, bold=True)
         for li, line in enumerate(q_lines):
-            draw_mixed_text(58, y - (li * 13.5), line, 9.2, bold=True)
+            draw_mixed_text(x + num_offset, y - (li * q_lh), line, q_font, bold=True)
 
-        y -= (len(q_lines) * 13.5) + 3
+        y -= (len(q_lines) * q_lh) + 1.5
 
-        ans_box_h = len(a_lines) * 12.5 + 4
+        # Draw Correct Answer with subtle green highlight
+        ans_box_h = (len(a_lines) * a_lh) + 2.5
         c.setFillColor(colors.HexColor("#F0FDF4"))
-        c.rect(56, y - ans_box_h + 9, width - 96, ans_box_h, fill=1, stroke=0)
+        c.rect(x + num_offset - 2, y - ans_box_h + a_font + 1, text_w + 4, ans_box_h, fill=1, stroke=0)
         c.setFillColor(colors.black)
 
         for li, line in enumerate(a_lines):
-            draw_mixed_text(62, y - (li * 12.5), line, 8.8, bold=False)
+            draw_mixed_text(x + num_offset + 1, y - (li * a_lh), line, a_font, bold=False, color=colors.HexColor("#166534"))
 
-        y -= ans_box_h + 4
-
-        c.setStrokeColor(colors.HexColor("#E2E8F0"))
-        c.setLineWidth(0.5)
-        c.line(40, y + 2, width - 40, y + 2)
-        y -= 10
+        # Subtle separator line between rows
+        sep_y = row_top - row_h + 2
+        if row_i < rows - 1:
+            c.setStrokeColor(colors.HexColor("#E2E8F0"))
+            c.setLineWidth(0.4)
+            c.line(x, sep_y, x + col_w, sep_y)
 
     c.showPage()
     c.save()
     buffer.seek(0)
     return buffer.getvalue()
+
 
 
 
