@@ -2218,7 +2218,7 @@ async def scan_omr_endpoint(request: Request):
             "data": all_evaluations
         }
 
-     except HTTPException:
+    except HTTPException:
         if scan_quota_consumed and user_id:
             try:
                 supabase.rpc("refund_scan_quota", {"p_user_id": user_id}).execute()
