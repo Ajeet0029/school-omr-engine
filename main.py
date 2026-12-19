@@ -2100,6 +2100,9 @@ async def generate_omr_pdf(
 # ==================== ScanOMR ENDPOINT ====================
 @app.post("/scan-omr")  # नोट: अगर FlutterFlow में एंडपॉइंट का नाम अलग है तो वही नाम रखें
 async def scan_omr_endpoint(request: Request):
+    user_id = None
+    scan_quota_consumed = False
+    
     try:
         data = await request.json()
         
@@ -2114,7 +2117,22 @@ async def scan_omr_endpoint(request: Request):
         resp = requests.get(image_url)
         if resp.status_code != 200:
             raise HTTPException(status_code=400, detail="Failed to fetch uploaded PDF")
-        
+
+        user_id = str(payload.get("user_id") or "").strip()
+        if not user_id:
+            raise HTTPException(status_code=400, detail="user_id is required")
+
+        scan_quota = supabase.rpc("consume_scan_quota", {"p_user_id": user_id}).execute().data
+        if not scan_quota or not scan_quota.get("allowed"):
+            raise HTTPException(
+                status_code=402,
+                detail={
+                    "code": "SCAN_LIMIT_REACHED",
+                    "message": "आपकी 2 फ्री रिज़ल्ट स्कैन लिमिट पूरी हो गई है। जारी रखने के लिए प्लान अपग्रेड करें।"
+                }
+            )
+        scan_quota_consumed = True
+
         file_bytes = resp.content
 
         # 2. PDF लोड करना (चाहे 1 पेज हो या 100 पेज)
@@ -2200,12 +2218,24 @@ async def scan_omr_endpoint(request: Request):
             "data": all_evaluations
         }
 
-    except HTTPException:
+     except HTTPException:
+        if scan_quota_consumed and user_id:
+            try:
+                supabase.rpc("refund_scan_quota", {"p_user_id": user_id}).execute()
+            except Exception:
+                pass
         raise
+
     except Exception as e:
-        print(f"OMR Error: {e}")
+        if scan_quota_consumed and user_id:
+            try:
+                supabase.rpc("refund_scan_quota", {"p_user_id": user_id}).execute()
+            except Exception:
+                pass
+        print(f"Scan error: {str(e)}")
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
+
 
 
 
