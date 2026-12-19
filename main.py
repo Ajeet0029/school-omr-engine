@@ -2091,12 +2091,11 @@ async def generate_omr_pdf(
 
     except Exception as e:
 
-      if quota_consumed and user_id:
+        if quota_consumed and user_id:
          try:
              supabase.rpc("refund_paper_quota", {"p_user_id": user_id}).execute()
          except Exception:
              pass
-
 
 
         print(
@@ -2105,7 +2104,8 @@ async def generate_omr_pdf(
 
         traceback.print_exc()
 
-        raise HTTPException(
+        raise 
+        HTTPException(
             status_code=500,
             detail=str(e)
         )
