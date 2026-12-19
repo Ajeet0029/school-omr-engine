@@ -438,7 +438,6 @@ async def verify_api_key(
 
 
 
-
 # =====================================================================
 # 6. HYBRID PDF GENERATOR
 # =====================================================================
@@ -1426,8 +1425,6 @@ def upload_to_supabase(
 
 
 
-
-
 # -----------------------------------------------------------
         # ALIGN OMR READ RESULT
         # -----------------------------------------------------------
@@ -1858,28 +1855,10 @@ def generate_answer_key_pdf(payload: dict) -> bytes:
 async def generate_omr_pdf(
     request: Request
 ):
-    user_id = None
-    quota_consumed = False
+
     try:
 
         data = await request.json()
- # ------------------------------------------------------------
-     # STEP 1: पेपर जनरेट करने से पहले कोटा चेक और कटौती
-     # ------------------------------------------------------------
-        user_id = str(data.get("user_id") or "").strip()
-        if not user_id:
-         raise HTTPException(status_code=400, detail="user_id आवश्यक है।")
-        quota_res = supabase.rpc("consume_paper_quota", {"p_user_id": user_id}).execute().data
-        if not quota_res or not quota_res.get("allowed"):
-         raise HTTPException(
-             status_code=402,
-             detail={
-                 "code": "PAPER_LIMIT_REACHED",
-                 "message": "आपकी 2 फ्री पेपर जनरेट करने की लिमिट पूरी हो गई है। जारी रखने के लिए प्लान अपग्रेड करें या दोस्तों को रेफर करें।"
-             }
-         )
-        quota_consumed = True
-
 
         # -----------------------------------------------------------
         # Preserve compatibility with existing FlutterFlow.
@@ -1915,10 +1894,10 @@ async def generate_omr_pdf(
             )
 
 
-        
+       
 
 
-        
+       
         # -----------------------------------------------------------
         # GENERATE PDF
         # -----------------------------------------------------------
@@ -1926,7 +1905,7 @@ async def generate_omr_pdf(
         action = payload.get("action", "generate_pdf")
 
         # ==================== MODE 1: पुरानी PDF जनरेशन (100% सुरक्षित) ====================
-        
+       
 
         if action == "generate_pdf":
 
@@ -2076,21 +2055,13 @@ async def generate_omr_pdf(
 
     except Exception as e:
 
-        if quota_consumed and user_id:
-         try:
-             supabase.rpc("refund_paper_quota", {"p_user_id": user_id}).execute()
-         except Exception:
-             pass
-
-
         print(
             f"Error: {str(e)}"
         )
 
         traceback.print_exc()
 
-        raise 
-        HTTPException(
+        raise HTTPException(
             status_code=500,
             detail=str(e)
         )
@@ -2100,12 +2071,9 @@ async def generate_omr_pdf(
 # ==================== ScanOMR ENDPOINT ====================
 @app.post("/scan-omr")  # नोट: अगर FlutterFlow में एंडपॉइंट का नाम अलग है तो वही नाम रखें
 async def scan_omr_endpoint(request: Request):
-    user_id = None
-    scan_quota_consumed = False
-    
     try:
         data = await request.json()
-        
+       
         payload = data.get("data", data) if isinstance(data, dict) else {}
         upload_session_id = payload.get("upload_session_id") or str(uuid.uuid4())
         # FlutterFlow से आने वाला image_url
@@ -2117,22 +2085,7 @@ async def scan_omr_endpoint(request: Request):
         resp = requests.get(image_url)
         if resp.status_code != 200:
             raise HTTPException(status_code=400, detail="Failed to fetch uploaded PDF")
-
-        user_id = str(payload.get("user_id") or "").strip()
-        if not user_id:
-            raise HTTPException(status_code=400, detail="user_id is required")
-
-        scan_quota = supabase.rpc("consume_scan_quota", {"p_user_id": user_id}).execute().data
-        if not scan_quota or not scan_quota.get("allowed"):
-            raise HTTPException(
-                status_code=402,
-                detail={
-                    "code": "SCAN_LIMIT_REACHED",
-                    "message": "आपकी 2 फ्री रिज़ल्ट स्कैन लिमिट पूरी हो गई है। जारी रखने के लिए प्लान अपग्रेड करें।"
-                }
-            )
-        scan_quota_consumed = True
-
+       
         file_bytes = resp.content
 
         # 2. PDF लोड करना (चाहे 1 पेज हो या 100 पेज)
@@ -2169,7 +2122,7 @@ async def scan_omr_endpoint(request: Request):
                 "zone": zone,
                 "raw_answers": student_answers,
                 "roll_no": page_idx + 1,
-                "upload_session_id": upload_session_id 
+                "upload_session_id": upload_session_id
             }
 
              # 2. डुप्लीकेट चेक करना
@@ -2190,7 +2143,7 @@ async def scan_omr_endpoint(request: Request):
                     status_code=409,
                     detail=f"पेज {page_idx + 1} (Roll No: {page_idx + 1}) पहले से अपलोड है!"
                 )
-            
+           
             # यदि रिकॉर्ड पहले से मौजूद है और रिप्लेस करना है
             elif existing.data and replace_existing:
                 supabase.table("test_evaluations") \
@@ -2205,7 +2158,7 @@ async def scan_omr_endpoint(request: Request):
             all_evaluations.append(eval_row)
 
 
-    
+   
 
         # 3. सीधे आपकी Supabase की 'test_evaluations' टेबल में सेव करना
         supabase.table("test_evaluations").insert(all_evaluations).execute()
@@ -2219,23 +2172,11 @@ async def scan_omr_endpoint(request: Request):
         }
 
     except HTTPException:
-        if scan_quota_consumed and user_id:
-            try:
-                supabase.rpc("refund_scan_quota", {"p_user_id": user_id}).execute()
-            except Exception:
-                pass
         raise
-
     except Exception as e:
-        if scan_quota_consumed and user_id:
-            try:
-                supabase.rpc("refund_scan_quota", {"p_user_id": user_id}).execute()
-            except Exception:
-                pass
-        print(f"Scan error: {str(e)}")
+        print(f"OMR Error: {e}")
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
-
 
 
 
@@ -2312,7 +2253,7 @@ async def download_result_pdf(session_id: str, file_name: str = None):
     evaluations = res.data
     if not evaluations:
         raise HTTPException(
-            status_code=404, 
+            status_code=404,
             detail=f"Upload session '{session_id}' के लिए कोई रिज़ल्ट नहीं मिला।"
         )
 
@@ -2354,7 +2295,7 @@ async def download_result_pdf(session_id: str, file_name: str = None):
     test_type = evaluations[0].get("test_type", "Regular").capitalize()
     elements.append(Paragraph("<b>CLASS OMR EVALUATION REPORT</b>", title_style))
     elements.append(Paragraph(
-        f"Test Type: {test_type} | Session ID: {session_id} | Total Students: {len(evaluations)}", 
+        f"Test Type: {test_type} | Session ID: {session_id} | Total Students: {len(evaluations)}",
         sub_style
     ))
     elements.append(Spacer(1, 10))
@@ -2420,4 +2361,5 @@ async def download_result_pdf(session_id: str, file_name: str = None):
         media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename={download_title}"}
     )
+
 
