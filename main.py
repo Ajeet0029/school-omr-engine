@@ -1860,6 +1860,8 @@ async def generate_omr_pdf(
 ):
     user_id = None
     quota_consumed = False
+    quota_source = "free"
+    quota_amount = 0
     try:
 
         data = await request.json()
@@ -1878,6 +1880,8 @@ async def generate_omr_pdf(
                  "message": "आपकी 2 फ्री पेपर जनरेट करने की लिमिट पूरी हो गई है। जारी रखने के लिए प्लान अपग्रेड करें या दोस्तों को रेफर करें।"
              }
          )
+        quota_source = quota_res.get("source", "free")
+        quota_amount = quota_res.get("amount_charged", 0)
         quota_consumed = True
 
 
@@ -2078,7 +2082,7 @@ async def generate_omr_pdf(
 
         if quota_consumed and user_id:
          try:
-             supabase.rpc("refund_paper_quota", {"p_user_id": user_id}).execute()
+             supabase.rpc("refund_paper_quota", {"p_user_id": user_id, "p_source": quota_source, "p_amount": quota_amount}).execute()
          except Exception:
              pass
 
@@ -2102,6 +2106,8 @@ async def generate_omr_pdf(
 async def scan_omr_endpoint(request: Request):
     user_id = None
     scan_quota_consumed = False
+    scan_quota_source = "free"
+    scan_quota_amount = 0
    
     try:
         data = await request.json()
@@ -2131,6 +2137,8 @@ async def scan_omr_endpoint(request: Request):
                     "message": "आपकी 2 फ्री रिज़ल्ट स्कैन लिमिट पूरी हो गई है। जारी रखने के लिए प्लान अपग्रेड करें।"
                 }
             )
+        scan_quota_source = scan_quota.get("source", "free")
+        scan_quota_amount = scan_quota.get("amount_charged", 0)
         scan_quota_consumed = True
 
         file_bytes = resp.content
@@ -2229,7 +2237,7 @@ async def scan_omr_endpoint(request: Request):
     except Exception as e:
         if scan_quota_consumed and user_id:
             try:
-                supabase.rpc("refund_scan_quota", {"p_user_id": user_id}).execute()
+                supabase.rpc("refund_scan_quota", {"p_user_id": user_id, "p_source": scan_quota_source, "p_amount": scan_quota_amount}).execute()
             except Exception:
                 pass
         print(f"Scan error: {str(e)}")
